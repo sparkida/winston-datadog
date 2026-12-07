@@ -8,10 +8,10 @@ description: Send winston 3 logs to Datadog Logs (DatadogTransport) or post them
 
 Winston 3 transports for Datadog. Node.js 22+, ESM + CJS + TypeScript types. Two named exports, no default export:
 
-| Export                  | Sends to                                                                     | Use for                                                                                     |
-| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `DatadogTransport`      | Logs intake `https://http-intake.logs.<site>/api/v2/logs`, batched + gzipped | Normal application logging. **Default choice.**                                             |
-| `DatadogEventTransport` | Events API `https://api.<site>/api/v1/events`, one request per log           | Rare, notable occurrences (deploys, alerts). Rate-limited by Datadog. This is what 1.x did. |
+| Export                  | Sends to                                                                                  | Use for                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `DatadogTransport`      | Logs intake `https://http-intake.logs.<site>/api/v2/logs`, batched + gzipped              | Normal application logging. **Default choice.**                                             |
+| `DatadogEventTransport` | Events API v2 `https://event-management-intake.<site>/api/v2/events`, one request per log | Rare, notable occurrences (deploys, alerts). Rate-limited by Datadog. This is what 1.x did. |
 
 ## Adding Datadog logging
 
@@ -49,12 +49,12 @@ import { DatadogEventTransport } from 'winston-datadog';
 const events = new DatadogEventTransport({
   defaults: { title: 'Deploys', tags: ['service:api'], aggregationKey: 'deploy', priority: 'normal' },
   useTextAsTitle: false, // true => message becomes the title (max 100 chars)
-  levelMap: { info: 'success' }, // winston level -> alert_type (error|warning|info|success|...)
+  levelMap: { info: 'success' }, // winston level -> alert type; sent as v2 status: error->error, warning->warn, else ok
 });
 winston.createLogger({ transports: [events] }).info('api v1.4 deployed', { sha });
 ```
 
-Event `text` = `message | <stack>` or `message | <JSON meta>`, truncated to 4000 chars. `events.defaults` and `events.levelMap` are mutable at runtime; `events.resetDefaults()` restores constructor values. Keep event transports on a **separate, low-volume logger**, never on the main app logger.
+Event `text` = `message | <stack>` or `message | <JSON meta>`, truncated to 4000 chars. `events.defaults` and `events.levelMap` are mutable at runtime; `events.resetDefaults()` restores constructor values. `service` (default `DD_SERVICE`) becomes a `service:` tag. Events use the v2 API by default; `apiVersion: 'v1'` exists only for old orgs that still have v1 access (new orgs get 403 on v1). Keep event transports on a **separate, low-volume logger**, never on the main app logger.
 
 ## Results, failures, debugging
 

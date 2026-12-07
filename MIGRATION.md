@@ -56,6 +56,7 @@ The codemod is idempotent: running it again on migrated code changes nothing.
 Other behaviour changes:
 
 - **Transport `name`** changed from `'Datadog'` to `'datadog-events'` (`DatadogEventTransport`) / `'datadog'` (`DatadogTransport`). Update code that finds the transport by name, e.g. `logger.transports.find((t) => t.name === 'Datadog')`.
+- **Events go through the Events API v2.** Datadog now only accepts the v1 Events API from orgs that already used it, so `DatadogEventTransport` posts to `https://event-management-intake.<site>/api/v2/events`. Your `levelMap` keeps working: `error` → status `error`, `warning` → `warn`, `info`/`success`/others → `ok`. Pass `apiVersion: 'v1'` to keep the exact 1.x endpoint and payload if your org still has v1 access and you depend on `alert_type`/`source_type_name` as v1 fields.
 - **Credentials go in headers.** 1.x put `api_key`/`app_key` in the query string; 2.x sends `DD-API-KEY` / `DD-APPLICATION-KEY` headers.
 - **Datadog sites.** Use the `site` option (or `DD_SITE`) for EU, US3, US5, AP1, AP2 and GovCloud. 1.x only supported `app.datadoghq.com`.
 - **Missing API key throws.** The constructor throws a `TypeError` if neither `apiKey` nor `DD_API_KEY` is set. 1.x sent unauthenticated requests.

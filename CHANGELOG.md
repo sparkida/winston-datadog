@@ -7,7 +7,7 @@ Rewritten in TypeScript for winston 3. **Breaking.** See [MIGRATION.md](./MIGRAT
 ### Added
 
 - `DatadogTransport` now ships logs to the Datadog Logs HTTP intake (v2): structured records, batching, gzip, retries with backoff, `flush()`.
-- `DatadogEventTransport` is the 1.x events behaviour behind a new name, with camelCase options, `defaults` / `resetDefaults()`, `levelMap`.
+- `DatadogEventTransport` is the 1.x events behaviour behind a new name, with camelCase options, `defaults` / `resetDefaults()`, `levelMap`. It posts to the Events API v2 by default, because Datadog no longer accepts v1 events from new orgs; `apiVersion: 'v1'` keeps the old endpoint. A `service` option (default `DD_SERVICE`) tags events with their service.
 - `site` option / `DD_SITE` for every Datadog region. `DD_API_KEY`, `DD_SERVICE`, `DD_ENV`, `DD_VERSION`, `DD_TAGS` are read from the environment.
 - `'result'` and `'warn'` events on the transport.
 - dd-trace log/trace correlation: the injected `dd` context is sent as `dd.trace_id` / `dd.span_id`, and fills in `service`, `env:` and `version:` when unset.

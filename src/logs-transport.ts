@@ -106,7 +106,7 @@ export class DatadogTransport extends BaseDatadogTransport {
   constructor(opts: DatadogTransportOptions = {}) {
     super({ ...opts, site: opts.site ?? regionToSite(opts.intakeRegion) });
     this.intakeUrl = opts.intakeUrl ?? `https://http-intake.logs.${this.site}/api/v2/logs`;
-    this.service = opts.service ?? process.env.DD_SERVICE;
+    this.service = opts.service ?? (process.env.DD_SERVICE || undefined);
     this.ddsource = opts.ddsource ?? 'nodejs';
     this.hostname = opts.hostname ?? defaultHostname();
     this.tags =
@@ -152,7 +152,8 @@ export class DatadogTransport extends BaseDatadogTransport {
     if (typeof meta.stack === 'string') {
       const existing = isPlainObject(meta.error) ? meta.error : {};
       meta.error = {
-        kind: typeof meta.name === 'string' ? meta.name : 'Error',
+        // format.errors() copies message and stack but not name, so read the class from the stack.
+        kind: typeof meta.name === 'string' ? meta.name : errorKindFromStack(meta.stack),
         message: typeof message === 'string' ? message : undefined,
         ...existing,
         stack: meta.stack,
@@ -217,6 +218,11 @@ function regionToSite(region: string | undefined): string | undefined {
   const site = REGION_SITES[region.toLowerCase()];
   if (!site) throw new TypeError(`winston-datadog: unknown intakeRegion "${region}"; use the \`site\` option instead.`);
   return site;
+}
+
+/** `TypeError: boom\n    at ...` -> `TypeError`. */
+function errorKindFromStack(stack: string): string {
+  return /^([A-Za-z_$][\w$]*)(?::|\n|$)/.exec(stack)?.[1] ?? 'Error';
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

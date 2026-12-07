@@ -29,6 +29,6 @@ describe.skipIf(!enabled)('live Datadog', () => {
     transport.on('result', (r: DatadogResult) => results.push(r));
     winston.createLogger({ transports: [transport] }).info('event body');
     await transport.flush();
-    expect(results[0]).toMatchObject({ ok: true, statusCode: 202, body: { status: 'ok' } });
+    expect(results[0]).toMatchObject({ ok: true, statusCode: 202, body: { data: { type: 'event' } } });
   });
 });

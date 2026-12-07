@@ -128,14 +128,18 @@ const events = new DatadogEventTransport({
 
 const deployLog = winston.createLogger({ transports: [events] });
 deployLog.info('checkout-api v2.3.0 rolled out', { region: 'us-east-1' });
-// -> event { title: 'Deploys', text: 'checkout-api v2.3.0 rolled out | {"region":"us-east-1"}', alert_type: 'success', ... }
+// -> event { title: 'Deploys', message: 'checkout-api v2.3.0 rolled out | {"region":"us-east-1"}', status: 'ok', ... }
 ```
 
+- Uses the [Events API v2](https://docs.datadoghq.com/api/latest/events/#post-an-event) (`https://event-management-intake.<site>/api/v2/events`), which every org accepts. Each log becomes an `alert` event whose status comes from `levelMap`: `error` → `error`, `warning` → `warn`, everything else → `ok`.
+- `apiVersion: 'v1'` switches to the old v1 endpoint and payload (`alert_type`, `date_happened`, …) that 1.x used. Datadog only accepts v1 from orgs that used it before; new orgs get a 403.
 - One HTTP request per log call. Datadog rate-limits events, so don't attach this to a high-volume logger.
-- `text` is `message | <stack>` for errors, `message | <JSON meta>` otherwise, truncated to 4000 characters. `title` is truncated to 100.
+- The event text is `message | <stack>` for errors, `message | <JSON meta>` otherwise, truncated to 4000 characters. `title` is truncated to 500 characters (100 with `apiVersion: 'v1'`).
+- `service` (default `DD_SERVICE`) is sent as a `service:<name>` tag, which is how Datadog assigns an event to a service. It's skipped if your tags already include `service:`.
+- `defaults.priority`: `'1'` (highest) to `'5'`. The 1.x values still work: `low` is sent as `'5'`, `normal` uses Datadog's default.
 - `transport.defaults` (`title`, `priority`, `host`, `tags`, `aggregationKey`, `sourceTypeName`) and `transport.levelMap` can be changed at runtime; `transport.resetDefaults()` restores the constructor values.
 - Default `tags` is `['env:' + (NODE_ENV || 'local')]`; default `alert_type` mapping is in `DEFAULT_ALERT_TYPE_MAP`.
-- Takes the same `apiKey`, `site`, `timeoutMs`, `maxRetries`, `maxConcurrentRequests`, `maxQueuedRecords` options as `DatadogTransport`, plus `appKey` (optional; sent as `DD-APPLICATION-KEY`), `compress` (default `false`) and `apiUrl` (default `https://api.<site>/api/v1/events`).
+- Takes the same `apiKey`, `site`, `timeoutMs`, `maxRetries`, `maxConcurrentRequests`, `maxQueuedRecords` options as `DatadogTransport`, plus `appKey` (optional; sent as `DD-APPLICATION-KEY`), `compress` (default `false`) and `apiUrl` (default `https://event-management-intake.<site>/api/v2/events`).
 
 ## Responses and failures
 

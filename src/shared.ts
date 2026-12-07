@@ -61,7 +61,7 @@ export function resolveApiKey(apiKey: string | undefined): string {
 }
 
 export function resolveSite(site: string | undefined): string {
-  return (site ?? process.env.DD_SITE ?? DEFAULT_SITE).replace(/^https?:\/\//, '').replace(/\/+$/, '');
+  return (site || process.env.DD_SITE || DEFAULT_SITE).replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
 
 export const defaultHostname = (): string => osHostname();

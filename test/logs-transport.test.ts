@@ -81,13 +81,15 @@ describe('DatadogTransport (logs)', () => {
     });
     logger.error(new Error('boom'));
     logger.info('with error meta', { error: new TypeError('bad type') });
+    logger.error(new RangeError('out of range'));
     await transport.flush();
-    const [a, b] = bodyOf(dd, 0);
+    const [a, b, c] = bodyOf(dd, 0);
     expect(dd.requests[0]?.headers['content-encoding']).toBeUndefined();
     expect(a).toMatchObject({ status: 'error', message: 'boom', error: { kind: 'Error', message: 'boom' } });
     expect(a).toHaveProperty('error.stack', expect.stringContaining('Error: boom'));
     expect(a).not.toHaveProperty('stack');
     expect(b?.error).toMatchObject({ kind: 'TypeError', message: 'bad type' });
+    expect(c?.error).toMatchObject({ kind: 'RangeError', message: 'out of range' }); // kind read from the stack
   });
 
   it('keeps a user-supplied timestamp instead of adding date', async () => {
@@ -218,7 +220,7 @@ describe('DatadogTransport (logs)', () => {
     const flushed = transport.flush();
     dd.release();
     await flushed;
-    expect(dd.requests.map((_, i) => bodyOf(dd, i)[0]?.message)).toEqual(['a', 'b', 'c', 'd']);
+    expect(dd.requests.map((_, i) => bodyOf(dd, i)[0]?.message).sort()).toEqual(['a', 'b', 'c', 'd']); // queued requests may arrive in any order
   });
 
   it('drops the oldest queued records when the queue is full', async () => {
@@ -234,7 +236,7 @@ describe('DatadogTransport (logs)', () => {
     await vi.waitFor(() => expect(dd.requests).toHaveLength(1));
     dd.release();
     await flushed;
-    expect(dd.requests.map((_, i) => bodyOf(dd, i)[0]?.message)).toEqual(['a', 'd', 'e']);
+    expect(dd.requests.map((_, i) => bodyOf(dd, i)[0]?.message).sort()).toEqual(['a', 'd', 'e']);
   });
 
   it('maps the raw level even when colorize() rewrote info.level', async () => {
@@ -275,6 +277,14 @@ describe('DatadogTransport (logs)', () => {
     transport.log({ level: 'info', message: 'n' }, () => {});
     await transport.flush();
     expect(dd.requests).toHaveLength(2);
+  });
+
+  it('treats empty DD_SITE / DD_SERVICE as unset', () => {
+    vi.stubEnv('DD_SITE', '');
+    vi.stubEnv('DD_SERVICE', '');
+    const t = new DatadogTransport({ apiKey: 'k' });
+    expect(t.intakeUrl).toBe('https://http-intake.logs.datadoghq.com/api/v2/logs');
+    expect(t.service).toBeUndefined();
   });
 
   it('requires an API key', () => {
