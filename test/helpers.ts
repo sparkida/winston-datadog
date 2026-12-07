@@ -14,12 +14,17 @@ export interface FakeDatadog {
   requests: CapturedRequest[];
   /** Queue of status codes to answer with; falls back to 202 when empty. */
   statuses: number[];
+  /** While true, responses are held back until `release()` is called. */
+  holding: boolean;
+  release(): void;
   close(): Promise<void>;
 }
 
 export async function startFakeDatadog(responseBody: unknown = {}): Promise<FakeDatadog> {
   const requests: CapturedRequest[] = [];
   const statuses: number[] = [];
+  const held: (() => void)[] = [];
+  let holding = false;
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
@@ -32,9 +37,13 @@ export async function startFakeDatadog(responseBody: unknown = {}): Promise<Fake
         headers: req.headers,
         json: JSON.parse(raw.toString('utf8')),
       });
-      const status = statuses.shift() ?? 202;
-      res.writeHead(status, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(status < 300 ? responseBody : { errors: ['nope'] }));
+      const respond = () => {
+        const status = statuses.shift() ?? 202;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(status < 300 ? responseBody : { errors: ['nope'] }));
+      };
+      if (holding) held.push(respond);
+      else respond();
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -43,6 +52,16 @@ export async function startFakeDatadog(responseBody: unknown = {}): Promise<Fake
     url: `http://127.0.0.1:${port}`,
     requests,
     statuses,
+    get holding() {
+      return holding;
+    },
+    set holding(v: boolean) {
+      holding = v;
+    },
+    release() {
+      holding = false;
+      for (const respond of held.splice(0)) respond();
+    },
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }

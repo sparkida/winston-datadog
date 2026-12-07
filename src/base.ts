@@ -19,7 +19,12 @@ export abstract class BaseDatadogTransport extends TransportStream {
   protected readonly timeoutMs: number;
   protected readonly maxRetries: number;
   protected readonly retryBaseDelayMs: number;
+  protected readonly maxConcurrentRequests: number;
+  protected readonly maxQueuedRecords: number;
   private readonly inflight = new Set<Promise<void>>();
+  /** Requests waiting for a free slot, oldest first. */
+  private readonly queue: SendOptions[] = [];
+  private queuedRecords = 0;
 
   constructor(opts: DatadogConnectionOptions & TransportStream.TransportStreamOptions) {
     super(opts);
@@ -28,12 +33,14 @@ export abstract class BaseDatadogTransport extends TransportStream {
     this.timeoutMs = opts.timeoutMs ?? 10_000;
     this.maxRetries = opts.maxRetries ?? 3;
     this.retryBaseDelayMs = opts.retryBaseDelayMs ?? 500;
+    this.maxConcurrentRequests = Math.max(1, opts.maxConcurrentRequests ?? 4);
+    this.maxQueuedRecords = Math.max(1, opts.maxQueuedRecords ?? 10_000);
   }
 
   /** Resolves once every queued record has been sent (or has failed). Never rejects. */
   async flush(): Promise<void> {
     this.drainBuffer();
-    while (this.inflight.size > 0) {
+    while (this.inflight.size > 0 || this.queue.length > 0) {
       await Promise.all(this.inflight);
     }
   }
@@ -51,8 +58,44 @@ export abstract class BaseDatadogTransport extends TransportStream {
   /** Subclasses with a buffer send it here; the default has nothing to drain. */
   protected drainBuffer(): void {}
 
+  /** Send now if a slot is free, otherwise queue; drops the oldest queued records past `maxQueuedRecords`. */
   protected send(req: SendOptions): void {
-    const p = this.doSend(req).finally(() => this.inflight.delete(p));
+    if (this.inflight.size < this.maxConcurrentRequests) {
+      this.start(req);
+      return;
+    }
+    this.queue.push(req);
+    this.queuedRecords += req.count;
+
+    let dropped = 0;
+    // Never drop the request just queued, even if it alone is over the limit.
+    while (this.queuedRecords > this.maxQueuedRecords && this.queue.length > 1) {
+      const oldest = this.queue.shift() as SendOptions;
+      this.queuedRecords -= oldest.count;
+      dropped += oldest.count;
+    }
+    if (dropped > 0) {
+      const err = wrapError(
+        `send queue full (maxQueuedRecords=${this.maxQueuedRecords}); dropped ${dropped} oldest record(s)`,
+        undefined,
+      );
+      this.emit('warn', Object.assign(err, { dropped }));
+    }
+  }
+
+  private start(req: SendOptions): void {
+    // A throwing 'result' / 'warn' listener must not reject this promise: nothing awaits it outside
+    // flush(), so the rejection would be unhandled and crash the process.
+    const p = this.doSend(req)
+      .catch(() => {})
+      .finally(() => {
+        this.inflight.delete(p);
+        const next = this.queue.shift();
+        if (next) {
+          this.queuedRecords -= next.count;
+          this.start(next);
+        }
+      });
     this.inflight.add(p);
   }
 
@@ -76,7 +119,10 @@ export abstract class BaseDatadogTransport extends TransportStream {
       };
     } catch (err) {
       result = { ok: false, statusCode: 0, body: null, count: req.count };
-      this.emit('warn', wrapError(`request failed: ${(err as Error)?.message ?? err}`, err));
+      this.emit(
+        'warn',
+        wrapError(`request failed: ${(err as Error)?.message ?? err}; ${req.count} record(s) dropped`, err, result),
+      );
       this.emit('result', result);
       return;
     }

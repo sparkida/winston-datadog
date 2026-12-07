@@ -29,6 +29,13 @@ export interface DatadogConnectionOptions {
   maxRetries?: number;
   /** Base delay for exponential backoff between retries, in milliseconds. Default: 500. */
   retryBaseDelayMs?: number;
+  /** Requests allowed in flight at once; further batches wait in a queue. Default: 4. */
+  maxConcurrentRequests?: number;
+  /**
+   * Most records allowed to wait in that queue. When Datadog is slow or unreachable and the queue
+   * is full, the oldest queued records are dropped and reported with a `'warn'`. Default: 10000.
+   */
+  maxQueuedRecords?: number;
 }
 
 /** What the transport emits as `'result'` after each request to Datadog completes. */
@@ -82,16 +89,23 @@ export function serializeError(err: Error): SerializedError {
 
 /** JSON.stringify that survives circular references, BigInt and Error values. */
 export function safeStringify(value: unknown): string {
-  const seen = new WeakSet<object>();
-  return JSON.stringify(value, (_key, val: unknown) => {
+  // Only objects on the current path count as circular; an object referenced twice side by side is fine.
+  const ancestors: unknown[] = [];
+  return JSON.stringify(value, function (this: unknown, _key: string, val: unknown) {
     if (typeof val === 'bigint') return val.toString();
     if (val instanceof Error) return serializeError(val);
-    if (val !== null && typeof val === 'object') {
-      if (seen.has(val)) return '[Circular]';
-      seen.add(val);
-    }
+    if (val === null || typeof val !== 'object') return val;
+    while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+    if (ancestors.includes(val)) return '[Circular]';
+    ancestors.push(val);
     return val;
   });
+}
+
+/** The level before formats like `colorize()` rewrote `info.level`. */
+export function rawLevel(info: Record<string | symbol, unknown>): string {
+  const level = info[Symbol.for('level')] ?? info.level;
+  return level == null ? 'info' : String(level);
 }
 
 /** Own enumerable string keys of a winston info object, minus the given keys. */

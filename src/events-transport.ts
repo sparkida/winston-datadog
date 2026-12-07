@@ -1,6 +1,13 @@
 import type TransportStream from 'winston-transport';
 import { BaseDatadogTransport } from './base.js';
-import { type DatadogConnectionOptions, defaultHostname, extractMeta, safeStringify, toTagList } from './shared.js';
+import {
+  type DatadogConnectionOptions,
+  defaultHostname,
+  extractMeta,
+  rawLevel,
+  safeStringify,
+  toTagList,
+} from './shared.js';
 
 /** `alert_type` values accepted by the Datadog Events API. */
 export type DatadogAlertType = 'error' | 'warning' | 'info' | 'success' | 'user_update' | 'recommendation' | 'snapshot';
@@ -88,7 +95,8 @@ export class DatadogEventTransport extends BaseDatadogTransport {
     this.compress = opts.compress ?? false;
     this.useTextAsTitle = opts.useTextAsTitle ?? false;
     this.levelMap = { ...DEFAULT_ALERT_TYPE_MAP, ...opts.levelMap };
-    this.initialDefaults = { ...builtInDefaults(), ...opts.defaults };
+    const given = Object.fromEntries(Object.entries(opts.defaults ?? {}).filter(([, v]) => v !== undefined));
+    this.initialDefaults = { ...builtInDefaults(), ...given };
     if (opts.defaults?.tags) this.initialDefaults.tags = toTagList(opts.defaults.tags);
     this.defaults = cloneDefaults(this.initialDefaults);
   }
@@ -121,7 +129,7 @@ export class DatadogEventTransport extends BaseDatadogTransport {
       priority: d.priority,
       host: d.host,
       tags: [...d.tags],
-      alert_type: this.levelMap[String(info.level)] ?? 'info',
+      alert_type: this.levelMap[rawLevel(info)] ?? 'info',
       date_happened: Math.floor(Date.now() / 1000),
     };
     if (d.aggregationKey) event.aggregation_key = truncate(d.aggregationKey, 100);

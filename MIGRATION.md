@@ -55,6 +55,7 @@ The codemod is idempotent: running it again on migrated code changes nothing.
 
 Other behaviour changes:
 
+- **Transport `name`** changed from `'Datadog'` to `'datadog-events'` (`DatadogEventTransport`) / `'datadog'` (`DatadogTransport`). Update code that finds the transport by name, e.g. `logger.transports.find((t) => t.name === 'Datadog')`.
 - **Credentials go in headers.** 1.x put `api_key`/`app_key` in the query string; 2.x sends `DD-API-KEY` / `DD-APPLICATION-KEY` headers.
 - **Datadog sites.** Use the `site` option (or `DD_SITE`) for EU, US3, US5, AP1, AP2 and GovCloud. 1.x only supported `app.datadoghq.com`.
 - **Missing API key throws.** The constructor throws a `TypeError` if neither `apiKey` nor `DD_API_KEY` is set. 1.x sent unauthenticated requests.

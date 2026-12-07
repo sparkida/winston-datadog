@@ -4,6 +4,7 @@ import {
   type DatadogConnectionOptions,
   defaultHostname,
   extractMeta,
+  rawLevel,
   safeStringify,
   serializeError,
   toTagList,
@@ -122,9 +123,10 @@ export class DatadogTransport extends BaseDatadogTransport {
     setImmediate(() => this.emit('logged', info));
 
     const record = safeStringify(this.toRecord(info));
-    if (this.bufferBytes + record.length > MAX_BATCH_BYTES) this.drainBuffer();
+    const bytes = Buffer.byteLength(record, 'utf8');
+    if (this.bufferBytes + bytes > MAX_BATCH_BYTES) this.drainBuffer();
     this.buffer.push(record);
-    this.bufferBytes += record.length + 1;
+    this.bufferBytes += bytes + 1;
 
     if (this.buffer.length >= this.batchSize) {
       this.drainBuffer();
@@ -143,7 +145,8 @@ export class DatadogTransport extends BaseDatadogTransport {
 
   /** Build the JSON record sent to Datadog for one winston `info` object. */
   toRecord(info: Record<string, unknown>): Record<string, unknown> {
-    const { level, message } = info;
+    const { message } = info;
+    const level = rawLevel(info);
     const meta = extractMeta(info, ['level', 'message', 'ddtags']);
 
     if (typeof meta.stack === 'string') {
@@ -179,7 +182,7 @@ export class DatadogTransport extends BaseDatadogTransport {
       ...(service ? { service } : {}),
       ...meta,
       message: typeof message === 'string' ? message : message === undefined ? '' : safeStringify(message),
-      status: this.statusMap[String(level)] ?? String(level ?? 'info'),
+      status: this.statusMap[level] ?? level,
     };
     if (tags.length) record.ddtags = tags.join(',');
     return record;

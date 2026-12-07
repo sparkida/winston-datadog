@@ -208,6 +208,75 @@ describe('DatadogTransport (logs)', () => {
     expect(() => new DatadogTransport({ apiKey: 'k', intakeRegion: 'mars' })).toThrow(/unknown intakeRegion/);
   });
 
+  it('caps concurrent requests and queues the rest', async () => {
+    dd.holding = true;
+    const transport = make({ batchSize: 1, maxConcurrentRequests: 2 });
+    for (const m of ['a', 'b', 'c', 'd']) transport.log({ level: 'info', message: m }, () => {});
+    await vi.waitFor(() => expect(dd.requests).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(dd.requests).toHaveLength(2); // c and d wait for a free slot
+    const flushed = transport.flush();
+    dd.release();
+    await flushed;
+    expect(dd.requests.map((_, i) => bodyOf(dd, i)[0]?.message)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('drops the oldest queued records when the queue is full', async () => {
+    dd.holding = true;
+    const transport = make({ batchSize: 1, maxConcurrentRequests: 1, maxQueuedRecords: 2 });
+    const warnings: (Error & { dropped?: number })[] = [];
+    transport.on('warn', (e: Error) => warnings.push(e));
+    for (const m of ['a', 'b', 'c', 'd', 'e']) transport.log({ level: 'info', message: m }, () => {});
+    // a is in flight; b, c, d, e queued with room for 2 -> b and c dropped
+    expect(warnings.map((w) => w.dropped)).toEqual([1, 1]);
+    expect(warnings[0]?.message).toMatch(/send queue full/);
+    const flushed = transport.flush();
+    await vi.waitFor(() => expect(dd.requests).toHaveLength(1));
+    dd.release();
+    await flushed;
+    expect(dd.requests.map((_, i) => bodyOf(dd, i)[0]?.message)).toEqual(['a', 'd', 'e']);
+  });
+
+  it('maps the raw level even when colorize() rewrote info.level', async () => {
+    const transport = make();
+    const logger = winston.createLogger({
+      format: winston.format.combine(winston.format.colorize(), winston.format.simple()),
+      transports: [transport],
+    });
+    logger.error('red');
+    await transport.flush();
+    expect(bodyOf(dd)[0]).toMatchObject({ status: 'error' });
+  });
+
+  it('measures batch size in UTF-8 bytes', async () => {
+    const transport = make({ flushIntervalMs: 60_000 });
+    const euro = '€'.repeat(1_600_000); // 1.6M chars, 4.8 MB in UTF-8
+    transport.log({ level: 'info', message: euro }, () => {});
+    transport.log({ level: 'info', message: euro }, () => {});
+    await transport.flush();
+    expect(dd.requests).toHaveLength(2);
+  });
+
+  it('keeps sibling references to the same object', async () => {
+    const transport = make();
+    const user = { id: 1 };
+    transport.log({ level: 'info', message: 'm', actor: user, target: user }, () => {});
+    await transport.flush();
+    expect(bodyOf(dd)[0]).toMatchObject({ actor: { id: 1 }, target: { id: 1 } });
+  });
+
+  it('survives a throwing result listener', async () => {
+    const transport = make();
+    transport.on('result', () => {
+      throw new Error('listener bug');
+    });
+    transport.log({ level: 'info', message: 'm' }, () => {});
+    await expect(transport.flush()).resolves.toBeUndefined();
+    transport.log({ level: 'info', message: 'n' }, () => {});
+    await transport.flush();
+    expect(dd.requests).toHaveLength(2);
+  });
+
   it('requires an API key', () => {
     vi.stubEnv('DD_API_KEY', '');
     expect(() => new DatadogTransport()).toThrow(/API key is required/);

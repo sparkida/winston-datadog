@@ -85,6 +85,12 @@ describe('DatadogEventTransport (events)', () => {
     expect(transport.toEvent({ level: 'info', message: 'm' })).toMatchObject({ title: 'Deploys', tags: ['a'] });
   });
 
+  it('ignores undefined fields in defaults', () => {
+    const t = make({ defaults: { title: undefined, host: undefined, tags: ['a'] } });
+    expect(t.toEvent({ level: 'info', message: 'm' })).toMatchObject({ title: 'LOG', tags: ['a'] });
+    expect(typeof t.defaults.host).toBe('string');
+  });
+
   it('maps levels through levelMap', () => {
     const transport = make({ levelMap: { info: 'success' } });
     expect(transport.toEvent({ level: 'info', message: 'm' }).alert_type).toBe('success');

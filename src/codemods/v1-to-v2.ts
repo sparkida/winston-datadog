@@ -132,7 +132,7 @@ function migrateImports(ctx: Context, newClass: string): Set<string> {
     for (const s of legacy) names.add((s.local as Node).name);
     const rest = specs.filter((s: Node) => !legacy.includes(s));
     const hasNew = rest.some((s: Node) => s.type === 'ImportSpecifier' && propName(s.imported) === newClass);
-    path.node.specifiers = hasNew ? rest : [j.importSpecifier(j.identifier(newClass)), ...rest];
+    path.node.specifiers = hasNew ? rest : [j.importSpecifier(j.identifier(newClass), j.identifier(newClass)), ...rest];
     ctx.changed = true;
   });
 
@@ -141,7 +141,9 @@ function migrateImports(ctx: Context, newClass: string): Set<string> {
     const ref = path.node.moduleReference as Node;
     if (ref.type !== 'TSExternalModuleReference' || ref.expression.value !== PKG) return;
     names.add((path.node.id as Node).name);
-    j(path).replaceWith(j.importDeclaration([j.importSpecifier(j.identifier(newClass))], j.stringLiteral(PKG)));
+    j(path).replaceWith(
+      j.importDeclaration([j.importSpecifier(j.identifier(newClass), j.identifier(newClass))], j.stringLiteral(PKG)),
+    );
     ctx.changed = true;
   });
 
@@ -152,6 +154,18 @@ function migrateImports(ctx: Context, newClass: string): Set<string> {
     const prop = j.objectProperty(j.identifier(newClass), j.identifier(newClass));
     prop.shorthand = true;
     path.node.id = j.objectPattern([prop]);
+    ctx.changed = true;
+  });
+
+  // X = require('winston-datadog')  (binding declared elsewhere)
+  root.find(j.AssignmentExpression).forEach((path) => {
+    const { left, right } = path.node as Node;
+    if (!isPkgRequire(j, right) || left.type !== 'Identifier') return;
+    names.add(left.name);
+    path.node.right = j.memberExpression(
+      j.callExpression(j.identifier('require'), [j.stringLiteral(PKG)]),
+      j.identifier(newClass),
+    );
     ctx.changed = true;
   });
 
@@ -385,9 +399,13 @@ function migrateResultListeners(ctx: Context): void {
 /** Rename references to the old local binding (values and TS types) to the v2 class name. */
 function renameIdentifiers(ctx: Context, names: Set<string>, newClass: string): void {
   const { j, root } = ctx;
+  const programScope = root.find(j.Program).paths()[0]?.scope;
   for (const name of names) {
     if (name === newClass) continue;
     root.find(j.Identifier, { name }).forEach((path) => {
+      // Leave locals that shadow the import (a parameter or variable with the same name) alone.
+      const declaredIn = path.scope?.lookup(name);
+      if (declaredIn && programScope && declaredIn !== programScope) return;
       const parent = path.parent.node;
       if (
         (j.MemberExpression.check(parent) || parent.type === 'OptionalMemberExpression') &&

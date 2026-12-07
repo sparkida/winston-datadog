@@ -154,6 +154,24 @@ describe('codemod v1-to-v2', () => {
     );
   });
 
+  it('does not rename locals that shadow the import', () => {
+    const out = run(
+      dedent(`
+      import Datadog from 'winston-datadog';
+      const t = new Datadog({ api_key: k });
+      function f(Datadog) { return Datadog.x; }
+    `),
+    );
+    expect(out).toContain('new DatadogEventTransport({');
+    expect(out).toContain('function f(Datadog) { return Datadog.x; }');
+  });
+
+  it('migrates a require() bound by assignment', () => {
+    const out = run(`let DD;\nDD = require('winston-datadog');\nconst t = new DD({ api_key: k });`);
+    expect(out).toContain("DatadogEventTransport = require('winston-datadog').DatadogEventTransport;");
+    expect(out).toContain('new DatadogEventTransport({ apiKey: k })');
+  });
+
   it('is idempotent and skips unrelated files', () => {
     const v2 = dedent(`
       const { DatadogEventTransport } = require('winston-datadog');

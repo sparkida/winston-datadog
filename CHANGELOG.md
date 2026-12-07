@@ -11,6 +11,7 @@ Rewritten in TypeScript for winston 3. **Breaking.** See [MIGRATION.md](./MIGRAT
 - `site` option / `DD_SITE` for every Datadog region. `DD_API_KEY`, `DD_SERVICE`, `DD_ENV`, `DD_VERSION`, `DD_TAGS` are read from the environment.
 - `'result'` and `'warn'` events on the transport.
 - dd-trace log/trace correlation: the injected `dd` context is sent as `dd.trace_id` / `dd.span_id`, and fills in `service`, `env:` and `version:` when unset.
+- Bounded memory during Datadog outages: `maxConcurrentRequests` (default 4) and `maxQueuedRecords` (default 10000), dropping the oldest queued records with a `'warn'`.
 - `ddtags` and `intakeRegion` options, so `datadog-winston` configurations work unchanged.
 - ESM + CommonJS builds with TypeScript declarations.
 - jscodeshift codemod `dist/codemods/v1-to-v2.cjs`.

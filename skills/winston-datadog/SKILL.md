@@ -60,6 +60,7 @@ Event `text` = `message | <stack>` or `message | <JSON meta>`, truncated to 4000
 
 - Both transports emit `'result'` → `{ ok, statusCode, body, count }` after every HTTP request, and `'warn'` (an `Error`) when a request is rejected or fails after retries. They never emit `'error'`.
 - Retries: network errors, 408, 429, 5xx; `maxRetries` (3), honours `Retry-After`. `timeoutMs` (10000).
+- Backpressure: at most `maxConcurrentRequests` (4) requests in flight and `maxQueuedRecords` (10000) records queued behind them; past that the oldest are dropped with a `'warn'` whose `err.dropped` is the count. Memory stays bounded during outages; raise the limits rather than removing them.
 - Nothing shows up in Datadog? Check in this order: (1) `datadog.on('result', console.log)`. A `403` means a bad API key, or the right key on the wrong `site`. (2) The process exited before `flush()`. (3) The winston `level` filters the records out. (4) Logs Explorer is filtered by `service`/`env`.
 - Tests: point `intakeUrl` (logs) or `apiUrl` (events) at a local HTTP server; set `compress: false` to read bodies without gunzip, or gunzip them. `transport.toRecord(info)` / `transport.toEvent(info)` return the payload without sending anything.
 
