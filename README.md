@@ -8,6 +8,14 @@
 - **`DatadogTransport`**: sends logs to the [Datadog Logs HTTP intake](https://docs.datadoghq.com/api/latest/logs/#send-logs), batched and gzipped. Use this one for application logging.
 - **`DatadogEventTransport`**: posts each log as a [Datadog event](https://docs.datadoghq.com/api/latest/events/#post-an-event). This is what 1.x did. Use it for low-volume, notable things like deploys, alerts and job results.
 
+## When to use it
+
+- **No Datadog Agent next to your app** (serverless functions, PaaS like Heroku/Render/Fly, containers without a sidecar, local scripts). Your process sends logs straight to Datadog over HTTPS.
+- **You want structured logs without writing a pipeline.** Meta fields become searchable attributes, errors become `error.stack`, and levels become Datadog statuses.
+- **You use dd-trace.** Logs are linked to traces automatically (see [Linking logs to traces](#linking-logs-to-traces-dd-trace)).
+
+If a Datadog Agent already runs on the host, Datadog's own recommendation also works well: log JSON to stdout or a file and let the Agent collect it. Use this transport when there is no Agent, or when you want logs sent from the process itself.
+
 > **Upgrading from 1.x?** There are breaking changes. See [MIGRATION.md](./MIGRATION.md); a codemod handles most of it.
 
 ## Install
@@ -83,6 +91,26 @@ logger.end();
 datadog.on('finish', () => process.exit(0));
 ```
 
+### Linking logs to traces (dd-trace)
+
+With [`dd-trace`](https://github.com/DataDog/dd-trace-js) started with `logInjection: true` (or `DD_LOGS_INJECTION=true`), every winston log written inside a span carries `dd: { trace_id, span_id, service, env, version }`. The transport sends that object unchanged, so Datadog shows the log on the trace and the trace on the log. It also fills in `service`, `env:` and `version:` from it when you haven't configured them on the transport.
+
+Load dd-trace before your app so it can hook winston:
+
+```bash
+DD_LOGS_INJECTION=true node --import dd-trace/initialize.mjs app.js   # ESM
+DD_LOGS_INJECTION=true node -r dd-trace/init app.js                   # CommonJS
+```
+
+```ts
+import winston from 'winston';
+import { DatadogTransport } from 'winston-datadog';
+
+const logger = winston.createLogger({ transports: [new DatadogTransport()] });
+// inside a traced request handler:
+logger.info('charging card'); // -> record includes dd.trace_id and dd.span_id
+```
+
 ## Events (`DatadogEventTransport`)
 
 ```ts
@@ -120,6 +148,35 @@ datadog.on('result', (r) => {
 });
 datadog.on('warn', (err) => console.error(err.message));
 ```
+
+## Coming from `datadog-winston`
+
+`DatadogTransport` accepts the same options as `datadog-winston` (`apiKey`, `hostname`, `service`, `ddsource`, `ddtags`, `intakeRegion`), so switching only changes the import:
+
+```diff
+- const DatadogWinston = require('datadog-winston');
+- logger.add(new DatadogWinston({ apiKey, service: 'api', ddsource: 'nodejs', ddtags: 'team:core', intakeRegion: 'eu' }));
++ const { DatadogTransport } = require('winston-datadog');
++ logger.add(new DatadogTransport({ apiKey, service: 'api', ddsource: 'nodejs', ddtags: 'team:core', intakeRegion: 'eu' }));
+```
+
+What changes when you switch (compared with `datadog-winston` 1.6.0):
+
+|                                  | `datadog-winston` 1.6.0              | `winston-datadog` 2.x                                                                       |
+| -------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Intake                           | v1 (`/v1/input/<apiKey>`)            | v2 (`/api/v2/logs`)                                                                         |
+| API key                          | in the URL path                      | `DD-API-KEY` header                                                                         |
+| Requests                         | one per log line                     | batched, up to 1000 records per request                                                     |
+| Compression                      | none                                 | gzip                                                                                        |
+| Failed requests                  | silently dropped                     | retried (network errors, 408, 429, 5xx), then reported via `'warn'` / `'result'`            |
+| Waiting for delivery before exit | not available                        | `await transport.flush()`, or `logger.end()`                                                |
+| Trace correlation                | `trace_id` / `span_id` added as tags | `dd.trace_id` / `dd.span_id` attributes, which is what Datadog uses to link logs and traces |
+| Sites                            | US1, US3, US5, EU                    | all, including AP1, AP2 and GovCloud (`site`)                                               |
+| Types / module formats           | CommonJS, no bundled types           | ESM + CommonJS, bundled TypeScript types                                                    |
+| Env config                       | none                                 | `DD_API_KEY`, `DD_SITE`, `DD_SERVICE`, `DD_ENV`, `DD_VERSION`, `DD_TAGS`                    |
+| Datadog events                   | no                                   | `DatadogEventTransport`                                                                     |
+
+One difference to check: records are sent in batches, so a short-lived process (a script, a Lambda handler, a test) should `await transport.flush()` before it exits.
 
 ## Upgrading from 1.x
 

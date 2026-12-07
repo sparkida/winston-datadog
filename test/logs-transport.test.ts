@@ -181,6 +181,33 @@ describe('DatadogTransport (logs)', () => {
     );
   });
 
+  it('passes dd-trace log injection through for trace correlation', () => {
+    // Shape captured from dd-trace 6.x with logInjection: true.
+    const dd = {
+      trace_id: '6b17383d0000000038779437ced45674',
+      span_id: '4068883755766666868',
+      service: 'probe-svc',
+      version: '9.9.9',
+      env: 'test',
+    };
+    const fromTrace = make({ service: undefined, tags: [] }).toRecord({ level: 'info', message: 'in span', dd });
+    expect(fromTrace).toMatchObject({ dd, service: 'probe-svc', ddtags: 'env:test,version:9.9.9' });
+
+    const configured = make().toRecord({ level: 'info', message: 'in span', dd });
+    expect(configured).toMatchObject({ dd, service: 'svc', ddtags: 'env:test,version:9.9.9' });
+  });
+
+  it('accepts datadog-winston options (ddtags, intakeRegion)', () => {
+    const t = new DatadogTransport({ apiKey: 'k', ddtags: 'team:a,region:b', intakeRegion: 'eu' });
+    expect(t.tags).toEqual(['team:a', 'region:b']);
+    expect(t.intakeUrl).toBe('https://http-intake.logs.datadoghq.eu/api/v2/logs');
+    expect(new DatadogTransport({ apiKey: 'k', tags: ['x'], ddtags: 'y' }).tags).toEqual(['x', 'y']);
+    expect(new DatadogTransport({ apiKey: 'k', intakeRegion: 'eu', site: 'us5.datadoghq.com' }).intakeUrl).toContain(
+      'us5.datadoghq.com',
+    );
+    expect(() => new DatadogTransport({ apiKey: 'k', intakeRegion: 'mars' })).toThrow(/unknown intakeRegion/);
+  });
+
   it('requires an API key', () => {
     vi.stubEnv('DD_API_KEY', '');
     expect(() => new DatadogTransport()).toThrow(/API key is required/);

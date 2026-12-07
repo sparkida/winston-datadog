@@ -1,14 +1,25 @@
 {
   "name": "winston-datadog",
   "version": "2.0.0",
-  "description": "Winston transport for Datadog: ships logs to the Datadog Logs intake, with an optional transport for Datadog events",
+  "description": "Winston transport for Datadog Logs: batched, gzipped, retried, TypeScript-typed, with dd-trace log/trace correlation. Also posts Datadog events.",
   "keywords": [
     "winston",
     "winston-transport",
+    "winston3",
     "datadog",
-    "logging",
+    "datadog-logs",
+    "datadog-logger",
+    "datadog-winston",
+    "dd-trace",
+    "trace-correlation",
     "logs",
-    "events"
+    "logging",
+    "logger",
+    "log-shipping",
+    "http-intake",
+    "events",
+    "observability",
+    "typescript"
   ],
   "author": "Nicholas Riley",
   "license": "MIT",

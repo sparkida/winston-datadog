@@ -34,6 +34,13 @@ export interface DatadogTransportOptions extends TransportStream.TransportStream
   compress?: boolean;
   /** Override the intake URL (proxies, tests). Default: `https://http-intake.logs.<site>/api/v2/logs`. */
   intakeUrl?: string;
+  /** Comma-separated tags, added to `tags`. Accepted so `datadog-winston` options work unchanged. */
+  ddtags?: string;
+  /**
+   * Short region name (`us1`, `us3`, `us5`, `eu`, `ap1`, `ap2`, `gov`) used when `site` is not set.
+   * Accepted so `datadog-winston` options work unchanged; prefer `site`.
+   */
+  intakeRegion?: string;
 }
 
 /** Winston (npm + syslog) level -> Datadog status. Unknown levels pass through as-is. */
@@ -58,6 +65,18 @@ export const DEFAULT_STATUS_MAP: Readonly<Record<string, DatadogLogStatus>> = Ob
 const MAX_BATCH_COUNT = 1000;
 const MAX_BATCH_BYTES = 4_500_000;
 const TIMESTAMP_KEYS = ['timestamp', '@timestamp', 'date', '_timestamp'];
+
+const REGION_SITES: Record<string, string> = {
+  us: 'datadoghq.com',
+  us1: 'datadoghq.com',
+  us3: 'us3.datadoghq.com',
+  us5: 'us5.datadoghq.com',
+  eu: 'datadoghq.eu',
+  eu1: 'datadoghq.eu',
+  ap1: 'ap1.datadoghq.com',
+  ap2: 'ap2.datadoghq.com',
+  gov: 'ddog-gov.com',
+};
 
 /**
  * Winston transport that ships logs to the Datadog Logs HTTP intake (v2), batched and gzipped.
@@ -84,12 +103,15 @@ export class DatadogTransport extends BaseDatadogTransport {
   private timer: NodeJS.Timeout | undefined;
 
   constructor(opts: DatadogTransportOptions = {}) {
-    super(opts);
+    super({ ...opts, site: opts.site ?? regionToSite(opts.intakeRegion) });
     this.intakeUrl = opts.intakeUrl ?? `https://http-intake.logs.${this.site}/api/v2/logs`;
     this.service = opts.service ?? process.env.DD_SERVICE;
     this.ddsource = opts.ddsource ?? 'nodejs';
     this.hostname = opts.hostname ?? defaultHostname();
-    this.tags = opts.tags !== undefined ? toTagList(opts.tags) : defaultTags();
+    this.tags =
+      opts.tags !== undefined || opts.ddtags !== undefined
+        ? [...toTagList(opts.tags), ...toTagList(opts.ddtags)]
+        : defaultTags();
     this.statusMap = { ...DEFAULT_STATUS_MAP, ...opts.statusMap };
     this.batchSize = Math.min(Math.max(1, opts.batchSize ?? 100), MAX_BATCH_COUNT);
     this.flushIntervalMs = opts.flushIntervalMs ?? 1000;
@@ -139,11 +161,22 @@ export class DatadogTransport extends BaseDatadogTransport {
 
     if (!TIMESTAMP_KEYS.some((k) => k in meta)) meta.date = Date.now();
 
+    // dd-trace log injection adds `dd: { trace_id, span_id, service, env, version }`. It is sent
+    // as-is (Datadog links logs to traces on `dd.trace_id` / `dd.span_id`) and fills in `service`
+    // and the `env:` / `version:` tags when the transport doesn't set them.
+    const trace = isPlainObject(info.dd) ? info.dd : undefined;
+    const service = this.service ?? (typeof trace?.service === 'string' ? trace.service : undefined);
+
     const tags = [...this.tags, ...toTagList(info.ddtags)];
+    for (const key of ['env', 'version'] as const) {
+      const value = trace?.[key];
+      if (typeof value === 'string' && value && !tags.some((t) => t.startsWith(`${key}:`)))
+        tags.push(`${key}:${value}`);
+    }
     const record: Record<string, unknown> = {
       ddsource: this.ddsource,
       hostname: this.hostname,
-      ...(this.service ? { service: this.service } : {}),
+      ...(service ? { service } : {}),
       ...meta,
       message: typeof message === 'string' ? message : message === undefined ? '' : safeStringify(message),
       status: this.statusMap[String(level)] ?? String(level ?? 'info'),
@@ -174,6 +207,13 @@ function defaultTags(): string[] {
   if (process.env.DD_ENV) tags.push(`env:${process.env.DD_ENV}`);
   if (process.env.DD_VERSION) tags.push(`version:${process.env.DD_VERSION}`);
   return tags;
+}
+
+function regionToSite(region: string | undefined): string | undefined {
+  if (!region) return undefined;
+  const site = REGION_SITES[region.toLowerCase()];
+  if (!site) throw new TypeError(`winston-datadog: unknown intakeRegion "${region}"; use the \`site\` option instead.`);
+  return site;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

@@ -10,6 +10,8 @@ Rewritten in TypeScript for winston 3. **Breaking.** See [MIGRATION.md](./MIGRAT
 - `DatadogEventTransport` is the 1.x events behaviour behind a new name, with camelCase options, `defaults` / `resetDefaults()`, `levelMap`.
 - `site` option / `DD_SITE` for every Datadog region. `DD_API_KEY`, `DD_SERVICE`, `DD_ENV`, `DD_VERSION`, `DD_TAGS` are read from the environment.
 - `'result'` and `'warn'` events on the transport.
+- dd-trace log/trace correlation: the injected `dd` context is sent as `dd.trace_id` / `dd.span_id`, and fills in `service`, `env:` and `version:` when unset.
+- `ddtags` and `intakeRegion` options, so `datadog-winston` configurations work unchanged.
 - ESM + CommonJS builds with TypeScript declarations.
 - jscodeshift codemod `dist/codemods/v1-to-v2.cjs`.
 - Agent skill at `skills/winston-datadog/SKILL.md`.

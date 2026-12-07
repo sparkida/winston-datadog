@@ -1,7 +1,7 @@
 ---
 
 name: winston-datadog
-description: Send winston 3 logs to Datadog Logs (DatadogTransport) or post them as Datadog events (DatadogEventTransport) with the winston-datadog package, and upgrade code from winston-datadog 1.x to 2.x with its codemod. Use when adding Datadog logging to a Node.js app that uses winston, configuring or debugging winston-datadog, or migrating code that calls `require('winston-datadog')` with `api_key` / `receiveResults` / `DatadogResult`.
+description: Send winston 3 logs to Datadog Logs (DatadogTransport) or post them as Datadog events (DatadogEventTransport) with the winston-datadog package, and upgrade code from winston-datadog 1.x to 2.x with its codemod. Use when adding Datadog logging to a Node.js app that uses winston, linking winston logs to dd-trace traces, replacing the datadog-winston package, configuring or debugging winston-datadog, or migrating code that calls `require('winston-datadog')` with `api_key` / `receiveResults` / `DatadogResult`.
 ---
 
 # winston-datadog
@@ -33,6 +33,14 @@ export const logger = winston.createLogger({
 - Per-record tags: `logger.info('x', { ddtags: ['feature:y'] })` (merged with the transport's tags). Per-record `service` / `hostname` in meta override the defaults.
 - Levels map through `statusMap` (defaults: `warn`→`warning`, `verbose`/`silly`→`debug`, `http`→`info`, syslog `emerg`/`crit`→`emergency`/`critical`). Unknown levels pass through unchanged.
 - Batching: `batchSize` (100, max 1000) and `flushIntervalMs` (1000). The timer is `unref`'d, so **short-lived scripts, CLIs, serverless handlers and tests must `await datadog.flush()`** before exiting or the last batch is lost. `logger.end()` also flushes (the transport's `'finish'` fires after the send).
+
+### Trace correlation (dd-trace)
+
+Start the app with `DD_LOGS_INJECTION=true node -r dd-trace/init app.js` (CJS) or `node --import dd-trace/initialize.mjs app.js` (ESM). Don't call `tracer.init()` after ESM imports: they are hoisted and winston loads first. Logs written inside a span then carry `dd.trace_id` / `dd.span_id`, and the transport sends them unchanged so Datadog links logs to traces. It also takes `service`, `env:`, `version:` from them when the transport doesn't set them. Nothing to configure on the transport.
+
+### Replacing datadog-winston
+
+`DatadogTransport` accepts `datadog-winston`'s options (`apiKey`, `hostname`, `service`, `ddsource`, `ddtags`, `intakeRegion`), so swap `const DatadogWinston = require('datadog-winston')` for `const { DatadogTransport } = require('winston-datadog')` and keep the options. Then add `await transport.flush()` in short-lived processes, because records are batched.
 
 ## Events
 
