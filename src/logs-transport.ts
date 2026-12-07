@@ -1,0 +1,181 @@
+import type TransportStream from 'winston-transport';
+import { BaseDatadogTransport } from './base.js';
+import {
+  type DatadogConnectionOptions,
+  defaultHostname,
+  extractMeta,
+  safeStringify,
+  serializeError,
+  toTagList,
+} from './shared.js';
+
+/** Datadog log statuses understood by the Logs intake. */
+export type DatadogLogStatus = 'emergency' | 'alert' | 'critical' | 'error' | 'warning' | 'notice' | 'info' | 'debug';
+
+export interface DatadogTransportOptions extends TransportStream.TransportStreamOptions, DatadogConnectionOptions {
+  /** `service` attribute. Defaults to `process.env.DD_SERVICE`. */
+  service?: string;
+  /** `ddsource` attribute (selects the log pipeline). Default: `nodejs`. */
+  ddsource?: string;
+  /** `hostname` attribute. Default: `os.hostname()`. */
+  hostname?: string;
+  /**
+   * Tags sent as `ddtags` on every record. Array or comma-separated string.
+   * Default: `process.env.DD_TAGS` plus `env:$DD_ENV` and `version:$DD_VERSION` when those are set.
+   */
+  tags?: string[] | string;
+  /** Map winston level -> Datadog status. Merged over the defaults (see `DEFAULT_STATUS_MAP`). */
+  statusMap?: Record<string, DatadogLogStatus | (string & {})>;
+  /** Send a batch once it holds this many records. Max 1000. Default: 100. */
+  batchSize?: number;
+  /** Send a partial batch after this many milliseconds. Default: 1000. */
+  flushIntervalMs?: number;
+  /** Gzip request bodies. Default: true. */
+  compress?: boolean;
+  /** Override the intake URL (proxies, tests). Default: `https://http-intake.logs.<site>/api/v2/logs`. */
+  intakeUrl?: string;
+}
+
+/** Winston (npm + syslog) level -> Datadog status. Unknown levels pass through as-is. */
+export const DEFAULT_STATUS_MAP: Readonly<Record<string, DatadogLogStatus>> = Object.freeze({
+  // npm levels
+  error: 'error',
+  warn: 'warning',
+  info: 'info',
+  http: 'info',
+  verbose: 'debug',
+  debug: 'debug',
+  silly: 'debug',
+  // syslog levels
+  emerg: 'emergency',
+  alert: 'alert',
+  crit: 'critical',
+  warning: 'warning',
+  notice: 'notice',
+});
+
+/** Datadog accepts at most 1000 records and 5 MB (uncompressed) per request. */
+const MAX_BATCH_COUNT = 1000;
+const MAX_BATCH_BYTES = 4_500_000;
+const TIMESTAMP_KEYS = ['timestamp', '@timestamp', 'date', '_timestamp'];
+
+/**
+ * Winston transport that ships logs to the Datadog Logs HTTP intake (v2), batched and gzipped.
+ *
+ * @example
+ * const logger = winston.createLogger({
+ *   transports: [new DatadogTransport({ apiKey: process.env.DD_API_KEY, service: 'api' })],
+ * });
+ */
+export class DatadogTransport extends BaseDatadogTransport {
+  readonly name = 'datadog';
+  readonly intakeUrl: string;
+  readonly service: string | undefined;
+  readonly ddsource: string;
+  readonly hostname: string;
+  readonly tags: string[];
+  readonly statusMap: Record<string, string>;
+  readonly batchSize: number;
+  readonly flushIntervalMs: number;
+  readonly compress: boolean;
+
+  private buffer: string[] = [];
+  private bufferBytes = 0;
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(opts: DatadogTransportOptions = {}) {
+    super(opts);
+    this.intakeUrl = opts.intakeUrl ?? `https://http-intake.logs.${this.site}/api/v2/logs`;
+    this.service = opts.service ?? process.env.DD_SERVICE;
+    this.ddsource = opts.ddsource ?? 'nodejs';
+    this.hostname = opts.hostname ?? defaultHostname();
+    this.tags = opts.tags !== undefined ? toTagList(opts.tags) : defaultTags();
+    this.statusMap = { ...DEFAULT_STATUS_MAP, ...opts.statusMap };
+    this.batchSize = Math.min(Math.max(1, opts.batchSize ?? 100), MAX_BATCH_COUNT);
+    this.flushIntervalMs = opts.flushIntervalMs ?? 1000;
+    this.compress = opts.compress ?? true;
+  }
+
+  override log(info: Record<string, unknown>, next: () => void): void {
+    setImmediate(() => this.emit('logged', info));
+
+    const record = safeStringify(this.toRecord(info));
+    if (this.bufferBytes + record.length > MAX_BATCH_BYTES) this.drainBuffer();
+    this.buffer.push(record);
+    this.bufferBytes += record.length + 1;
+
+    if (this.buffer.length >= this.batchSize) {
+      this.drainBuffer();
+    } else if (!this.timer) {
+      this.timer = setTimeout(() => this.drainBuffer(), this.flushIntervalMs);
+      this.timer.unref();
+    }
+    next();
+  }
+
+  override close(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    super.close();
+  }
+
+  /** Build the JSON record sent to Datadog for one winston `info` object. */
+  toRecord(info: Record<string, unknown>): Record<string, unknown> {
+    const { level, message } = info;
+    const meta = extractMeta(info, ['level', 'message', 'ddtags']);
+
+    if (typeof meta.stack === 'string') {
+      const existing = isPlainObject(meta.error) ? meta.error : {};
+      meta.error = {
+        kind: typeof meta.name === 'string' ? meta.name : 'Error',
+        message: typeof message === 'string' ? message : undefined,
+        ...existing,
+        stack: meta.stack,
+      };
+      delete meta.stack;
+    } else if (meta.error instanceof Error) {
+      meta.error = serializeError(meta.error);
+    }
+
+    if (!TIMESTAMP_KEYS.some((k) => k in meta)) meta.date = Date.now();
+
+    const tags = [...this.tags, ...toTagList(info.ddtags)];
+    const record: Record<string, unknown> = {
+      ddsource: this.ddsource,
+      hostname: this.hostname,
+      ...(this.service ? { service: this.service } : {}),
+      ...meta,
+      message: typeof message === 'string' ? message : message === undefined ? '' : safeStringify(message),
+      status: this.statusMap[String(level)] ?? String(level ?? 'info'),
+    };
+    if (tags.length) record.ddtags = tags.join(',');
+    return record;
+  }
+
+  protected override drainBuffer(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (this.buffer.length === 0) return;
+    const records = this.buffer;
+    this.buffer = [];
+    this.bufferBytes = 0;
+    this.send({
+      url: this.intakeUrl,
+      headers: {},
+      body: `[${records.join(',')}]`,
+      count: records.length,
+      compress: this.compress,
+    });
+  }
+}
+
+function defaultTags(): string[] {
+  const tags = toTagList(process.env.DD_TAGS);
+  if (process.env.DD_ENV) tags.push(`env:${process.env.DD_ENV}`);
+  if (process.env.DD_VERSION) tags.push(`version:${process.env.DD_VERSION}`);
+  return tags;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Error);
+}

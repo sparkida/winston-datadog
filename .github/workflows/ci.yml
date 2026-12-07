@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint & typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run test:coverage
+      - if: matrix.node == 24
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/lcov.info
+
+  package:
+    name: Build & package checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:package
+      - name: Smoke test CJS and ESM entry points
+        run: |
+          node -e "const m = require('./dist/index.cjs'); if (typeof m.DatadogTransport !== 'function' || typeof m.DatadogEventTransport !== 'function') process.exit(1)"
+          node --input-type=module -e "import { DatadogTransport, DatadogEventTransport } from './dist/index.js'; if (!DatadogTransport || !DatadogEventTransport) process.exit(1)"
+          node -e "const t = require('./dist/codemods/v1-to-v2.cjs'); if (typeof t.default !== 'function' || t.parser !== 'tsx') process.exit(1)"
+      - run: npm pack --dry-run
+
+  live:
+    name: Live Datadog smoke test
+    # Runs only on master pushes, and only when the DD_API_KEY secret is configured.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      DD_API_KEY: ${{ secrets.DD_API_KEY }}
+      DD_SITE: ${{ vars.DD_SITE }}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.DD_API_KEY != ''
+      - uses: actions/setup-node@v7
+        if: env.DD_API_KEY != ''
+        with:
+          node-version: 24
+          cache: npm
+      - if: env.DD_API_KEY != ''
+        run: npm ci && npm run test:live

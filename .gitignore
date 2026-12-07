@@ -1,4 +1,6 @@
 node_modules
-test/.env
+dist
 coverage
-package-lock.json
+test/.env
+.env
+*.tgz

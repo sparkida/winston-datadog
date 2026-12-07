@@ -1,135 +1,150 @@
-[![Build Status](https://travis-ci.org/sparkida/winston-datadog.svg?branch=master)](https://travis-ci.org/sparkida/winston-datadog)
-[![Coverage Status](https://coveralls.io/repos/github/sparkida/winston-datadog/badge.svg?branch=master)](https://coveralls.io/github/sparkida/winston-datadog?branch=master)
+[![CI](https://github.com/sparkida/winston-datadog/actions/workflows/ci.yml/badge.svg)](https://github.com/sparkida/winston-datadog/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/winston-datadog.svg)](https://www.npmjs.com/package/winston-datadog)
 
-Winston-Datadog
----------------
-Super light transport for logging Datadog events
+# winston-datadog
 
+[Winston 3](https://github.com/winstonjs/winston) transports for Datadog. No runtime dependencies besides `winston-transport`.
 
-Install
--------
-```
-npm install --save winston-datadog
-```
+- **`DatadogTransport`**: sends logs to the [Datadog Logs HTTP intake](https://docs.datadoghq.com/api/latest/logs/#send-logs), batched and gzipped. Use this one for application logging.
+- **`DatadogEventTransport`**: posts each log as a [Datadog event](https://docs.datadoghq.com/api/latest/events/#post-an-event). This is what 1.x did. Use it for low-volume, notable things like deploys, alerts and job results.
 
+> **Upgrading from 1.x?** There are breaking changes. See [MIGRATION.md](./MIGRATION.md); a codemod handles most of it.
 
-Examples
---------
+## Install
 
-### Basic setup
-```javascript
-const winston = require('winston');
-const DatadogTransport = require('winston-datadog');
-const ddTransport = new DatadogTransport({
-    api_key: '',
-    app_key: '' //optional
-});
-const logger = new winston.Logger({
-    transports: [
-        ddTransport
-    ]
-});
-
+```bash
+npm install winston winston-datadog
 ```
 
-### Receiving Results from Datadog
-```javascript
-ddTransport.receiveResults(logger);
-logger.on('DatadogResult', (res) => {
-    console.log(res);
+Requires Node.js 22 or later and winston 3. Ships ESM, CommonJS and TypeScript types.
+
+## Logs (`DatadogTransport`)
+
+```ts
+import winston from 'winston';
+import { DatadogTransport } from 'winston-datadog';
+
+const datadog = new DatadogTransport({
+  apiKey: process.env.DD_API_KEY, // default: DD_API_KEY
+  site: 'datadoghq.com', // default: DD_SITE, or datadoghq.com
+  service: 'checkout-api', // default: DD_SERVICE
+  tags: ['team:payments'], // default: DD_TAGS + env:DD_ENV + version:DD_VERSION
 });
 
-// disable receiver
-// ddTransport.stopResults();
+const logger = winston.createLogger({
+  level: 'info',
+  format: winston.format.errors({ stack: true }),
+  transports: [new winston.transports.Console(), datadog],
+});
 
-// start receiver on last logger
-// ddTransport.receiveResults();
+logger.info('order placed', { orderId: 'A-1001', amount: 42.5 });
+logger.error(new Error('payment gateway timeout'));
 ```
 
-### Event Options
-```javascript
-var ddTransport = new Datadog({ ... });
-//have the text be used in place of title (default: false)
-ddTransport.useTextAsTitle = true;
-//or...set the new title to use
-ddTransport.options.title = 'My Custom Title';
-//set the new tags to use
-ddTransport.options.tags = ['env:local', 'version:1', 'region:us-west-1'];
+Each winston `info` object becomes one structured Datadog log record:
 
-//do stuff ...
+| Datadog attribute                            | Comes from                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `message`                                    | `info.message` (objects are JSON-encoded)                                             |
+| `status`                                     | `info.level` through `statusMap` (`warn` → `warning`, `verbose`/`silly` → `debug`, …) |
+| `service`, `hostname`, `ddsource`            | constructor options (meta fields with the same name override them per record)         |
+| `ddtags`                                     | `tags` option plus `info.ddtags` (array or comma-separated string)                    |
+| `error.kind`, `error.message`, `error.stack` | `info.stack` (from `format.errors`), or an `Error` passed as `meta.error`             |
+| `date`                                       | time of the log call, unless the record already has `timestamp` / `date`              |
+| everything else                              | the rest of `info`, as attributes                                                     |
 
-//reset options
-ddTransport.resetOptions();
+### Options
+
+| Option                                                              | Default                                       |                                                                                                                       |
+| ------------------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `apiKey`                                                            | `DD_API_KEY`                                  | Required (throws if neither is set).                                                                                  |
+| `site`                                                              | `DD_SITE` or `datadoghq.com`                  | `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `ddog-gov.com`, … |
+| `service`                                                           | `DD_SERVICE`                                  |                                                                                                                       |
+| `ddsource`                                                          | `nodejs`                                      | Picks the log pipeline.                                                                                               |
+| `hostname`                                                          | `os.hostname()`                               |                                                                                                                       |
+| `tags`                                                              | from `DD_TAGS`, `DD_ENV`, `DD_VERSION`        | Array or comma-separated string.                                                                                      |
+| `statusMap`                                                         | `DEFAULT_STATUS_MAP`                          | Merged over the defaults.                                                                                             |
+| `batchSize`                                                         | `100`                                         | Send as soon as this many records are queued (max 1000).                                                              |
+| `flushIntervalMs`                                                   | `1000`                                        | Send a partial batch after this long.                                                                                 |
+| `compress`                                                          | `true`                                        | Gzip request bodies.                                                                                                  |
+| `timeoutMs`                                                         | `10000`                                       | Per request.                                                                                                          |
+| `maxRetries`                                                        | `3`                                           | Retries network errors, 408, 429 and 5xx with backoff (honours `Retry-After`).                                        |
+| `intakeUrl`                                                         | `https://http-intake.logs.<site>/api/v2/logs` | For proxies and tests.                                                                                                |
+| `level`, `format`, `silent`, `handleExceptions`, `handleRejections` |                                               | Standard winston transport options.                                                                                   |
+
+### Flushing before exit
+
+Logs are buffered for up to `flushIntervalMs`. The timer does not keep the process alive, so flush before you exit:
+
+```ts
+await datadog.flush(); // resolves when every queued record has been sent (never rejects)
+// or end the logger; the transport flushes before emitting 'finish'
+logger.end();
+datadog.on('finish', () => process.exit(0));
 ```
 
+## Events (`DatadogEventTransport`)
 
-### Permanently Override Default Options
-In case you have multiple instances of the transport running and/or find you need to permanently change the default `DatadogTransport.Options`
-```javascript
-var DatadogTransport = require('winston-datadog');
-var Options = DatadogTransport.prototype.Options;
-Options.prototype.title = 'Custom Global Title';
-Options.prototype.tags = ['custom:MyCustomTag'];
-//now these changes will persist through each instance
-var ddTransport = new DatadogTransport({ ... });
-console.log(ddTransport.options.title);
-// 'Custom Global Title'
+```ts
+import winston from 'winston';
+import { DatadogEventTransport } from 'winston-datadog';
+
+const events = new DatadogEventTransport({
+  apiKey: process.env.DD_API_KEY,
+  defaults: { title: 'Deploys', tags: ['service:checkout'], aggregationKey: 'deploy' },
+  useTextAsTitle: false,
+  levelMap: { info: 'success' },
+});
+
+const deployLog = winston.createLogger({ transports: [events] });
+deployLog.info('checkout-api v2.3.0 rolled out', { region: 'us-east-1' });
+// -> event { title: 'Deploys', text: 'checkout-api v2.3.0 rolled out | {"region":"us-east-1"}', alert_type: 'success', ... }
 ```
 
+- One HTTP request per log call. Datadog rate-limits events, so don't attach this to a high-volume logger.
+- `text` is `message | <stack>` for errors, `message | <JSON meta>` otherwise, truncated to 4000 characters. `title` is truncated to 100.
+- `transport.defaults` (`title`, `priority`, `host`, `tags`, `aggregationKey`, `sourceTypeName`) and `transport.levelMap` can be changed at runtime; `transport.resetDefaults()` restores the constructor values.
+- Default `tags` is `['env:' + (NODE_ENV || 'local')]`; default `alert_type` mapping is in `DEFAULT_ALERT_TYPE_MAP`.
+- Takes the same `apiKey`, `site`, `timeoutMs`, `maxRetries` options as `DatadogTransport`, plus `appKey` (optional; sent as `DD-APPLICATION-KEY`), `compress` (default `false`) and `apiUrl` (default `https://api.<site>/api/v1/events`).
 
-### Loglevels
+## Responses and failures
 
-When Winston passes logs off to the Datadog transport, winston-datadog will map the log type (info, warn, error, etc...) to the corresponding `ddTransport.options.alert_type`. A check will be done to see if the log type exists in `ddTransport.loglevels`, if found it will override the default log type sent from winston. We have to do this, for isntance, in order to map Winston->warn() to DatadogTransport->warning();
+Both transports emit, on the transport itself:
 
-```javascript
-var ddTransport = new Datadog({ ... });
-console.log(ddTransport.loglevels);
-// {
-//     silly: 'info',
-//     debug: 'info',
-//     verbose: 'info',
-//     warn: 'warning'
-// }
+- **`'result'`** after every request: `{ ok, statusCode, body, count }`.
+- **`'warn'`** with an `Error` when Datadog rejects a request or it fails after all retries. Winston forwards transport `'warn'` events to the logger. The transport never emits `'error'`, so a Datadog outage cannot crash your process.
 
-// make all info messages route to ddTransport.options.alert_type = 'success'
-ddTransport.loglevels.info = 'success';
-// make all verbose messages route to ddTransport.options.alert_type = 'success'
-ddTransport.loglevels.verbose = 'success';
+```ts
+datadog.on('result', (r) => {
+  if (!r.ok) console.error('Datadog said', r.statusCode, r.body);
+});
+datadog.on('warn', (err) => console.error(err.message));
 ```
 
-Receiving Response Data
------------------------
-By default, this transport only sends logs, it does not do anything with the response object. Enabling the receiver will add some overhead, but may be necessary.
+## Upgrading from 1.x
 
+```bash
+npm install winston@3 winston-datadog@2
+npx jscodeshift@17 --extensions=js,cjs,mjs,ts,tsx -t node_modules/winston-datadog/dist/codemods/v1-to-v2.cjs src/
+```
 
-Events
-------
-***DatadogResult*** - emitted by the logger when a response object has finished receiving data. The response object will have a body object containing the resulting data.
+By default the codemod keeps 1.x behaviour by moving you to `DatadogEventTransport`. Pass `--target=logs` to move to `DatadogTransport` instead. Details and the manual steps are in [MIGRATION.md](./MIGRATION.md).
 
+## For AI agents
 
-Logging
--------
-The body of the event(log) is limited to 4000 characters and supports markdown.
+[`skills/winston-datadog/SKILL.md`](./skills/winston-datadog/SKILL.md) is an agent skill describing how to use and upgrade this package. It is included in the npm tarball, at `node_modules/winston-datadog/skills/winston-datadog/SKILL.md`.
 
+## Development
 
-Options
--------
-Each Datadog Transport instance will expose the following options via `ddTransport.options`
+```bash
+npm ci
+npm run lint && npm run typecheck && npm test
+npm run build && npm run check:package
+DD_API_KEY=... npm run test:live   # optional: sends one log batch and one event to a real account
+```
 
-- **title** ***[default=LOG]*** - The event title. Limited to 100 characters.
-- **date_happened** ***[optional, default=now]*** - POSIX timestamp of the event.
-- **priority** ***[optional, default='normal']*** - The priority of the event ('normal' or 'low').
-- **host** ***[optional, default=os.hostname()]*** - Host name to associate with the event.
-- **tags** ***[optional, default='env:process.env.NODE_ENV']*** - A list of tags to apply to the event.
-- **alert_type** ***[optional, default='info']*** - "error", "warning", "info" or "success". (These are overriden by the default winston log levels, but you can do something about that through `ddTransport.loglevels`
-- **aggregation_key** ***[optional, default=None]*** - An arbitrary string to use for aggregation, max length of 100 characters.
-- **source_type_name** ***[optional, default=None]*** - The type of event being posted. Options: nagios, hudson, jenkins, user, my apps, feed, chef, puppet, git, bitbucket, fabric, capistrano
+Releases are published to npm by GitHub Actions when a GitHub release is published (`.github/workflows/release.yml`).
 
+## License
 
-Updates
--------
-* Added new feature [useTextAsTitle](https://github.com/sparkida/winston-datadog/pull/2) / updated for NodeJS 9 - @v1.1.0 08:30 PST Nov 27th, 2017
-* Adds name to winston transports - @v1.0.2 09:03 PDT Feb 28th, 2016
-* Stable Release - @v1.0.1 21:58 PDT Feb 27th, 2016
-* Initial Release - 20:11 PDT Feb 27th, 2016
-* Check back notice - 08:09 PDT Feb 27th, 2016
+MIT
