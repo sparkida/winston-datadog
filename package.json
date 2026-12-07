@@ -1,6 +1,6 @@
 {
   "name": "winston-datadog",
-  "version": "2.0.0",
+  "version": "2.0.0-rc.1",
   "description": "Winston transport for Datadog Logs: batched, gzipped, retried, TypeScript-typed, with dd-trace log/trace correlation. Also posts Datadog events.",
   "keywords": [
     "winston",
