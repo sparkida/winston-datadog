@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0
+## 2.0.0 (2026-12-07)
 
 Rewritten in TypeScript for winston 3. **Breaking.** See [MIGRATION.md](./MIGRATION.md); there is a codemod.
 
